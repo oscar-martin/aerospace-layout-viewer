@@ -50,55 +50,42 @@ def get_workspace_windows(ws):
 
 
 def get_window_bounds():
-    """Get window positions and sizes from macOS Accessibility API via osascript."""
-    script = '''
-    use framework "Foundation"
-    use scripting additions
-
-    set output to ""
-    tell application "System Events"
-        repeat with proc in (every process whose background only is false)
-            try
-                repeat with win in (every window of proc)
-                    set {px, py} to position of win
-                    set {sx, sy} to size of win
-                    set output to output & name of proc & "|||" & name of win & "|||" & px & "|||" & py & "|||" & sx & "|||" & sy & linefeed
-                end repeat
-            end try
-        end repeat
-    end tell
-    return output
+    """Get window positions and sizes via CGWindowList (fast, uses window IDs)."""
+    swift_code = r'''
+    import CoreGraphics
+    let options: CGWindowListOption = [.optionOnScreenOnly, .excludeDesktopElements]
+    guard let infoList = CGWindowListCopyWindowInfo(options, kCGNullWindowID) as? [[String: Any]] else { exit(1) }
+    for info in infoList {
+        guard let layer = info["kCGWindowLayer"] as? Int, layer == 0,
+              let bounds = info["kCGWindowBounds"] as? [String: Any],
+              let num = info["kCGWindowNumber"] as? Int
+        else { continue }
+        let x = Int(bounds["X"] as? Double ?? 0)
+        let y = Int(bounds["Y"] as? Double ?? 0)
+        let w = Int(bounds["Width"] as? Double ?? 0)
+        let h = Int(bounds["Height"] as? Double ?? 0)
+        print("\(num)|||\(x)|||\(y)|||\(w)|||\(h)")
+    }
     '''
-    result = subprocess.run(["osascript", "-e", script], capture_output=True, text=True, timeout=10)
+    result = subprocess.run(["swift", "-e", swift_code], capture_output=True, text=True, timeout=10)
     bounds = {}
     for line in result.stdout.strip().splitlines():
         parts = line.split("|||")
-        if len(parts) >= 6:
-            app = parts[0].strip()
-            title = parts[1].strip()
+        if len(parts) >= 5:
             try:
-                x, y, w, h = int(parts[2]), int(parts[3]), int(parts[4]), int(parts[5])
-                bounds[(app.lower(), title)] = {"x": x, "y": y, "w": w, "h": h}
+                wid = int(parts[0])
+                x, y, w, h = int(parts[1]), int(parts[2]), int(parts[3]), int(parts[4])
+                bounds[wid] = {"x": x, "y": y, "w": w, "h": h}
             except ValueError:
                 continue
     return bounds
 
 
 def match_bounds(windows, bounds):
-    """Match aerospace windows with their macOS bounds."""
+    """Match aerospace windows with their macOS bounds by window ID."""
     for win in windows:
-        key = (win["app"].lower(), win["title"])
-        if key in bounds:
-            win.update(bounds[key])
-        else:
-            # Fuzzy match - try matching by app name and partial title
-            for (app, title), b in bounds.items():
-                if app == win["app"].lower() and (
-                    title.startswith(win["title"][:20]) or win["title"].startswith(title[:20])
-                ):
-                    win.update(b)
-                    break
-    # Filter out windows without position data
+        if win["id"] in bounds:
+            win.update(bounds[win["id"]])
     return [w for w in windows if "x" in w]
 
 
@@ -323,7 +310,14 @@ def render_minimap(windows, focused_id, map_width=60, map_height=16):
 
     win_colors = ["cyan", "yellow", "green", "magenta", "blue", "red", "white"]
 
-    for idx, w in enumerate(positioned):
+    # Sort: draw larger windows first, floating/smaller windows on top
+    draw_order = sorted(range(len(positioned)), key=lambda i: (
+        positioned[i].get("layout") == "floating",  # floating windows last (on top)
+        -(positioned[i]["w"] * positioned[i]["h"]),  # larger windows first
+    ))
+
+    for idx in draw_order:
+        w = positioned[idx]
         # Scale to grid
         gx = int((w["x"] - min_x) / total_w * (map_width - 1))
         gy = int((w["y"] - min_y) / total_h * (map_height - 1))
@@ -337,6 +331,12 @@ def render_minimap(windows, focused_id, map_width=60, map_height=16):
 
         is_focused = w["id"] == focused_id
         col = "green" if is_focused else win_colors[idx % len(win_colors)]
+
+        # Clear interior first (so overlapping windows don't bleed through)
+        for y in range(gy + 1, min(gy + gh - 1, map_height)):
+            for x in range(gx + 1, min(gx + gw - 1, map_width)):
+                grid[y][x] = " "
+                color_grid[y][x] = None
 
         # Draw border
         for x in range(gx, min(gx + gw, map_width)):
@@ -368,15 +368,32 @@ def render_minimap(windows, focused_id, map_width=60, map_height=16):
             grid[gy + gh - 1][gx + gw - 1] = "┘"
             color_grid[gy + gh - 1][gx + gw - 1] = col
 
-        # Label inside
-        label = w["app"][:gw - 2] if gw > 3 else w["app"][0]
-        label_y = gy + gh // 2
+        # Label inside: window title on top line, app name below
+        max_label_len = gw - 2
+        title_label = w["title"][:max_label_len] if max_label_len > 3 else (w["title"][:max_label_len] if max_label_len > 0 else "")
+        app_label = w["app"][:max_label_len] if max_label_len > 3 else (w["app"][:max_label_len] if max_label_len > 0 else "")
         label_x = gx + 1
-        if label_y < map_height:
-            for ci, ch in enumerate(label):
-                if label_x + ci < map_width - 1 and label_x + ci > gx:
-                    grid[label_y][label_x + ci] = ch
-                    color_grid[label_y][label_x + ci] = "bold" if is_focused else col
+
+        # Place title at vertical center (or one above center if room for app below)
+        if gh >= 4:
+            title_y = gy + gh // 2 - 1
+            app_y = gy + gh // 2
+        else:
+            title_y = gy + gh // 2
+            app_y = title_y + 1 if title_y + 1 < gy + gh - 1 else -1
+
+        right_edge = min(gx + gw - 1, map_width - 1)
+        if title_y < map_height and title_y > gy:
+            for ci, ch in enumerate(title_label):
+                if label_x + ci > gx and label_x + ci < right_edge:
+                    grid[title_y][label_x + ci] = ch
+                    color_grid[title_y][label_x + ci] = "bold" if is_focused else col
+
+        if app_y > 0 and app_y < map_height and app_y > gy and app_y < gy + gh - 1:
+            for ci, ch in enumerate(app_label):
+                if label_x + ci > gx and label_x + ci < right_edge:
+                    grid[app_y][label_x + ci] = ch
+                    color_grid[app_y][label_x + ci] = "dim"
 
     for row_idx in range(map_height):
         row_str = "  "
