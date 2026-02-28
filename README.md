@@ -14,7 +14,7 @@ A terminal-based visualization tool for [AeroSpace](https://github.com/nikitabob
 - **Focused window indicator** — Highlights the currently focused window in the tree and minimap
 - **Layout icons** — Shows the layout mode for each window (`⬌` h_tiles, `⬍` v_tiles, `≡⬌` h_accordion, `≡⬍` v_accordion, `◇` floating)
 - **Multi-workspace** — View any workspace by name, or all workspaces at once with `--all`
-- **Popup launcher** — Includes a script to open the viewer in a floating Ghostty window
+- **Popup launcher** — Opens the viewer in a floating terminal window (auto-detects Ghostty, iTerm2, or Terminal.app)
 
 ## Prerequisites
 
@@ -22,7 +22,7 @@ A terminal-based visualization tool for [AeroSpace](https://github.com/nikitabob
 - **[AeroSpace](https://github.com/nikitabobko/AeroSpace)** window manager installed and running
 - **Python 3.8+**
 - **Swift** runtime (included with macOS / Xcode Command Line Tools)
-- **[Ghostty](https://ghostty.org/)** terminal
+- A terminal emulator for the popup launcher (optional) — supports [Ghostty](https://ghostty.org/), [iTerm2](https://iterm2.com/), and Terminal.app
 
 ## Installation
 
@@ -54,13 +54,31 @@ python3 aerospace-tree.py 4
 python3 aerospace-tree.py --all
 ```
 
-### Popup launcher (Ghostty)
+### Popup launcher
 
-Opens the tree viewer in a floating Ghostty window — useful as a keyboard shortcut target:
+Opens the tree viewer in a floating terminal window — useful as a keyboard shortcut target:
 
 ```bash
 ./show-tree.sh
 ```
+
+The launcher auto-detects your terminal in this order: **Ghostty → iTerm2 → Terminal.app**.
+
+Override auto-detection with a CLI flag:
+
+```bash
+./show-tree.sh --terminal iterm
+./show-tree.sh -t terminal
+```
+
+Or persist your choice in a config file:
+
+```bash
+mkdir -p ~/.config
+echo "terminal=iterm" > ~/.config/aerospace-tree.conf
+```
+
+Priority: **CLI flag → config file → auto-detect**.
 
 You can bind it in your AeroSpace config:
 
