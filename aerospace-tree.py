@@ -5,9 +5,6 @@ Reconstructs and visualizes the tiling tree for the focused workspace.
 """
 
 import subprocess
-import json
-import sys
-import os
 
 # ── AeroSpace queries ──────────────────────────────────────────────────────────
 
@@ -406,8 +403,8 @@ def render_minimap(windows, focused_id, map_width=60, map_height=16):
     lines.append("")
 
     # Create a character grid
-    grid = [[" " for _ in range(map_width)] for _ in range(map_height)]
-    color_grid = [[None for _ in range(map_width)] for _ in range(map_height)]
+    grid: list[list[str]] = [[" " for _ in range(map_width)] for _ in range(map_height)]
+    color_grid: list[list[str | None]] = [[None for _ in range(map_width)] for _ in range(map_height)]
 
     win_colors = ["cyan", "yellow", "green", "magenta", "blue", "red", "white"]
 
@@ -678,11 +675,9 @@ def main():
 
     if args.all:
         workspaces = run(["aerospace", "list-workspaces", "--all"]).splitlines()
-        focused_ws = get_focused_workspace()
         for ws in workspaces:
             windows = get_workspace_windows(ws)
             if windows:
-                ws_label = f"{ws} ◀" if ws == focused_ws else ws
                 output.extend(render_single_workspace(ws, bounds, focused_id))
         output.extend(render_legend())
     else:
